@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Telephone Doodle</title>
+<style>
+  *{box-sizing:border-box}
+  :root{--bg:#1d1b3a;--card:#2a2751;--mute:#a9a5d8;--pink:#ff4f9a;--yel:#ffd23f;--grn:#3ddc97;--blu:#4cc9f0}
+  body{margin:0;min-height:100vh;background:var(--bg);color:#fff;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;justify-content:center;padding:16px}
+  #app{width:100%;max-width:720px}
+  h1{font-size:2.3rem;margin:.2em 0;text-align:center;letter-spacing:-1px}
+  h1 span{color:var(--yel)}
+  h2{margin:.2em 0 .4em}
+  .card{background:var(--card);border-radius:18px;padding:18px;margin:12px 0;box-shadow:0 6px 0 rgba(0,0,0,.25)}
+  .mute{color:var(--mute)}
+  .center{text-align:center}
+  button{font:inherit;font-weight:700;border:0;border-radius:12px;padding:12px 20px;cursor:pointer;background:var(--pink);color:#fff;box-shadow:0 4px 0 rgba(0,0,0,.3)}
+  button:active{transform:translateY(3px);box-shadow:0 1px 0 rgba(0,0,0,.3)}
+  button.alt{background:#463f86}
+  button.go{background:var(--grn);color:#10321f}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  input[type=text],select{width:100%;font:inherit;font-size:1.1rem;padding:12px 14px;border-radius:12px;border:3px solid #463f86;background:#171532;color:#fff;outline:none}
+  input[type=text]:focus,select:focus{border-color:var(--blu)}
+  .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .row.sp{justify-content:space-between}
+  .row>*{flex:1}
+  .row>.fit{flex:0 0 auto}
+  .prompt{font-size:1.5rem;font-weight:800;background:#171532;border-radius:12px;padding:14px;text-align:center;margin:10px 0;word-break:break-word}
+  .pill{display:inline-block;background:#463f86;border-radius:99px;padding:4px 12px;font-size:.85rem;font-weight:700}
+  .chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+  .chip{background:#463f86;border-radius:99px;padding:6px 14px;font-weight:700}
+  .chip.off{opacity:.45}
+  .chip.done{background:var(--grn);color:#10321f}
+  .chip.host::after{content:" 👑"}
+  .code{font-size:3.2rem;font-weight:900;letter-spacing:.2em;color:var(--yel);text-align:center;background:#171532;border-radius:14px;padding:6px 0 6px .2em}
+  canvas{width:100%;aspect-ratio:4/3;background:#fff;border-radius:12px;touch-action:none;cursor:crosshair;display:block}
+  .tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}
+  .sw{width:34px;height:34px;border-radius:50%;border:4px solid transparent;padding:0;box-shadow:0 0 0 2px #0006}
+  .sw.on{border-color:#fff}
+  .tools button{padding:8px 12px}
+  .tools button.on{background:var(--blu);color:#06303d}
+  input[type=range]{width:110px}
+  .entry{animation:pop .35s ease-out}
+  .entry .who{font-size:.85rem;color:var(--mute);margin-bottom:6px}
+  .entry img{width:100%;border-radius:12px;background:#fff;display:block}
+  .entry .txt{font-size:1.4rem;font-weight:800;background:#171532;border-radius:12px;padding:14px;word-break:break-word}
+  .entry .none{background:#171532;border-radius:12px;padding:30px;text-align:center;color:var(--mute)}
+  @keyframes pop{from{transform:scale(.92) translateY(10px);opacity:0}to{transform:none;opacity:1}}
+  .bar{height:10px;background:#171532;border-radius:9px;overflow:hidden;margin:8px 0}
+  .bar i{display:block;height:100%;background:var(--grn);transition:width .25s linear}
+  .bar i.low{background:var(--pink)}
+  #err{color:#ff8fa3;min-height:1.3em;margin:8px 0 0}
+  #net{position:fixed;top:0;left:0;right:0;background:var(--pink);text-align:center;padding:6px;font-weight:700;display:none}
+  a.lnk{color:var(--mute);cursor:pointer;text-decoration:underline}
+</style>
+</head>
+<body>
+<div id="net">Reconnecting…</div>
+<div id="app"></div>
+<script>
+const COLORS=['#111111','#e63946','#ff9f1c','#ffd23f','#3ddc97','#2a9df4','#7b2cbf','#ff7eb6','#8d5524','#ffffff'];
+const IDEAS=['a cat riding a skateboard','pirate pizza party','a dinosaur doing taxes','grandma bungee jumping','a robot learning to dance','a snowman at the beach','a wizard stuck in traffic','a shark in a business suit','the world\'s worst haircut','astronauts having a picnic','a ghost afraid of humans','a penguin on a first date','a giant sandwich attack','a dragon with a cold','an octopus playing drums','a cow on the moon'];
+const $=id=>document.getElementById(id);
+const app=$('app');
+const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const store={get(k){try{return sessionStorage.getItem(k)}catch(e){return null}},set(k,v){try{sessionStorage.setItem(k,v)}catch(e){}},del(k){try{sessionStorage.removeItem(k)}catch(e){}}};
+
+let sess=null, st=null, es=null, recvAt=0, viewKey='', submittedLocal=false, draw=null;
+try{sess=JSON.parse(store.get('td')||'null')}catch(e){}
+
+async function api(act,body){
+  try{
+    const r=await fetch('/api/'+act,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({},sess||{},body||{}))});
+    const j=await r.json();
+    if(j.error==='gone'){leave(true);return j}
+    return j;
+  }catch(e){return {error:'Could not reach the server.'}}
+}
+function connect(){
+  if(es)es.close();
+  es=new EventSource('/events?code='+encodeURIComponent(sess.code)+'&pid='+encodeURIComponent(sess.pid));
+  es.onopen=()=>{$('net').style.display='none'};
+  es.onerror=()=>{$('net').style.display='block'};
+  es.onmessage=e=>{st=JSON.parse(e.data);recvAt=Date.now();render()};
+  es.addEventListener('gone',()=>leave(true));
+}
+function leave(silent){
+  if(es){es.close();es=null}
+  if(!silent&&sess)api('leave');
+  sess=null;st=null;viewKey='';store.del('td');
+  history.replaceState(null,'',location.pathname);
+  render();
+}
+function enter(j,name){
+  sess={code:j.code,pid:j.pid};store.set('td',JSON.stringify(sess));store.set('name',name);
+  history.replaceState(null,'','?room='+j.code);
+  connect();
+}
+
+// ---------- rendering ----------
+function render(){
+  if(!sess||!st){ if(!sess&&viewKey!=='home')showHome(); return }
+  const key=st.phase+'|'+st.game+'|'+(st.round==null?'':st.round)+'|'+(st.rev?st.rev.c:'')+'|'+(st.submitted?1:0);
+  if(key!==viewKey){viewKey=key;submittedLocal=false;full()}
+  else patch();
+}
+function title(){return '<h1>Telephone <span>Doodle</span></h1>'}
+function full(){
+  const v=views[st.phase];app.innerHTML=title()+v();
+  const w=wire[st.phase];if(w)w();
+  patch();
+}
+function patch(){
+  const p=patches[st.phase];if(p)p();
+}
+function showHome(){
+  viewKey='home';
+  const q=new URLSearchParams(location.search).get('room')||'';
+  app.innerHTML=title()+`<div class="card">
+    <p class="mute" style="margin-top:0">Write a phrase. Someone draws it. Someone describes that drawing. Someone draws <i>that</i>… then everyone watches it fall apart.</p>
+    <input type="text" id="name" maxlength="14" placeholder="Your name" value="${esc(store.get('name')||'')}">
+    <div style="height:14px"></div>
+    <button class="go" id="create" style="width:100%">Create a room</button>
+    <p class="center mute">— or join a friend —</p>
+    <div class="row"><input type="text" id="jc" maxlength="4" placeholder="ROOM CODE" value="${esc(q.toUpperCase())}" style="text-transform:uppercase;letter-spacing:.2em;text-align:center"><button class="fit" id="join">Join</button></div>
+    <p id="err"></p></div>`;
+  const err=m=>{$('err').textContent=m};
+  const nm=()=>{const n=$('name').value.trim();if(!n){err('Type your name first.');$('name').focus();return null}return n};
+  $('create').onclick=async()=>{const n=nm();if(!n)return;const j=await api('create',{name:n});if(j.error)return err(j.error);enter(j,n)};
+  const join=async()=>{const n=nm();if(!n)return;const c=$('jc').value.trim().toUpperCase();if(c.length!==4)return err('Room codes are 4 letters.');const j=await api('join',{name:n,code:c});if(j.error)return err(j.error);enter(j,n)};
+  $('join').onclick=join;
+  $('jc').onkeydown=e=>{if(e.key==='Enter')join()};
+  if(q)(store.get('name')?$('jc'):$('name')).focus();
+}
+const isHost=()=>st.host===st.me;
+const chips=()=>st.players.map(p=>`<span class="chip ${p.connected?'':'off'} ${p.done?'done':''} ${p.id===st.host?'host':''}">${esc(p.name)}${p.id===st.me?' (you)':''}</span>`).join('');
+const footer='<p class="center"><a class="lnk" id="leave">Leave game</a></p>';
+
+const views={
+lobby(){
+  return `<div class="card center"><div class="mute">Room code — tell your friends</div><div class="code">${esc(st.code)}</div>
+    <p><button class="alt" id="copy">📋 Copy invite link</button></p></div>
+  <div class="card"><h2>Players <span class="mute" id="cnt"></span></h2><div class="chips" id="chips"></div>
+    <div id="hostbox"></div><p id="err"></p></div>`+footer;
+},
+play(){
+  if(st.submitted)return waitView();
+  const bar=`<div class="row sp"><span class="pill">Round ${st.round+1} of ${st.N}</span><span class="pill fit" id="tm"></span></div><div class="bar"><i id="tb" style="width:100%"></i></div>`;
+  if(st.round===0){
+    return `<div class="card">${bar}<h2>Write a weird phrase</h2><p class="mute" style="margin-top:0">Something fun to draw. Someone else will draw it.</p>
+      <input type="text" id="txt" maxlength="80" placeholder="e.g. a squirrel in a tuxedo" autocomplete="off">
+      <div class="row" style="margin-top:12px"><button class="alt" id="rand">🎲 Surprise me</button><button class="go" id="done">Done</button></div></div>`;
+  }
+  if(st.kind==='draw'){
+    return `<div class="card">${bar}<h2>Draw this:</h2><div class="prompt">${esc(st.task&&st.task.text)}</div>
+      <canvas id="cv" width="640" height="480"></canvas>
+      <div class="tools">${COLORS.map((c,i)=>`<button class="sw ${i===0?'on':''}" data-c="${c}" style="background:${c}" aria-label="colour"></button>`).join('')}</div>
+      <div class="tools"><button id="pen" class="on">✏️ Pen</button><button id="era">🧽 Eraser</button><input type="range" id="size" min="2" max="40" value="6"><button id="undo" class="alt">↩ Undo</button><button id="clr" class="alt">🗑 Clear</button></div>
+      <div class="center"><button class="go" id="done">Done drawing</button></div></div>`;
+  }
+  const t=st.task;
+  return `<div class="card">${bar}<h2>What is this drawing?</h2><p class="mute" style="margin-top:0">Describe it in a short phrase.</p>
+    <div class="entry">${t&&t.img?`<img src="${esc(t.img)}" alt="drawing">`:'<div class="none">(they didn\'t draw anything…)</div>'}</div>
+    <div style="height:12px"></div><input type="text" id="txt" maxlength="80" placeholder="Your best guess…" autocomplete="off">
+    <div class="center" style="margin-top:12px"><button class="go" id="done">Done</button></div></div>`;
+},
+reveal(){
+  return `<div class="card"><div class="row sp"><h2 style="margin:0" id="rtitle"></h2><span class="pill fit" id="rcount"></span></div></div>
+    <div id="chain"></div><div id="ctrl" class="center" style="margin:16px 0"></div>`+footer;
+}};
+function waitView(){
+  return `<div class="card center"><h2>Sent! ✔</h2><p class="mute">Waiting for everyone else…</p><div class="chips" id="chips" style="justify-content:center"></div>
+    <div class="bar" id="wbar"><i id="tb" style="width:100%"></i></div><span class="mute" id="tm"></span>
+    <div id="skipbox"></div></div>`;
+}
+
+const wire={
+lobby(){
+  $('leave').onclick=()=>leave();
+  $('copy').onclick=async()=>{const url=location.origin+'/?room='+st.code;try{await navigator.clipboard.writeText(url);$('copy').textContent='✔ Copied!'}catch(e){prompt('Copy this link:',url)}};
+},
+play(){
+  const done=$('done');
+  if(!done)return; // waiting view
+  if(st.kind==='text')wireText();else wireDraw();
+},
+reveal(){$('leave').onclick=()=>leave()}
+};
+function wireText(){
+  const txt=$('txt');txt.focus();
+  if($('rand'))$('rand').onclick=()=>{txt.value=IDEAS[Math.floor(Math.random()*IDEAS.length)]};
+  const go=()=>{const v=txt.value.trim();if(!v&&st.round===0&&!window._auto){txt.focus();return}send({text:v})};
+  $('done').onclick=go;
+  txt.onkeydown=e=>{if(e.key==='Enter')go()};
+  window._collect=()=>({text:txt.value.trim()||(st.round===0?IDEAS[Math.floor(Math.random()*IDEAS.length)]:'')});
+}
+function wireDraw(){
+  const cv=$('cv'),ctx=cv.getContext('2d');
+  ctx.fillStyle='#fff';ctx.fillRect(0,0,cv.width,cv.height);ctx.lineCap='round';ctx.lineJoin='round';
+  let color=COLORS[0],erase=false,drawing=false,last=null,hist=[];
+  const snap=()=>{hist.push(ctx.getImageData(0,0,cv.width,cv.height));if(hist.length>30)hist.shift()};
+  const pos=e=>{const r=cv.getBoundingClientRect();return [(e.clientX-r.left)*cv.width/r.width,(e.clientY-r.top)*cv.height/r.height]};
+  const stroke=(a,b)=>{ctx.strokeStyle=erase?'#fff':color;ctx.lineWidth=+$('size').value*(cv.width/640);ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke()};
+  cv.onpointerdown=e=>{e.preventDefault();cv.setPointerCapture(e.pointerId);snap();drawing=true;last=pos(e);stroke(last,[last[0]+.01,last[1]])};
+  cv.onpointermove=e=>{if(!drawing)return;const p=pos(e);stroke(last,p);last=p};
+  cv.onpointerup=cv.onpointercancel=()=>{drawing=false};
+  const pen=$('pen'),era=$('era');
+  document.querySelectorAll('.sw').forEach(b=>b.onclick=()=>{document.querySelectorAll('.sw').forEach(x=>x.classList.remove('on'));b.classList.add('on');color=b.dataset.c;erase=false;pen.classList.add('on');era.classList.remove('on')});
+  pen.onclick=()=>{erase=false;pen.classList.add('on');era.classList.remove('on')};
+  era.onclick=()=>{erase=true;era.classList.add('on');pen.classList.remove('on')};
+  $('undo').onclick=()=>{const h=hist.pop();if(h)ctx.putImageData(h,0,0)};
+  $('clr').onclick=()=>{snap();ctx.fillStyle='#fff';ctx.fillRect(0,0,cv.width,cv.height)};
+  const img=()=>({img:cv.toDataURL('image/jpeg',.6)});
+  $('done').onclick=()=>send(img());
+  window._collect=img;
+}
+async function send(body){
+  if(submittedLocal)return;submittedLocal=true;
+  const b=$('done');if(b)b.disabled=true;
+  const j=await api('submit',body);
+  if(j.error){submittedLocal=false;if(b)b.disabled=false}
+}
+
+const patches={
+lobby(){
+  $('chips').innerHTML=chips();
+  $('cnt').textContent=`(${st.players.length})`;
+  const hb=$('hostbox');
+  if(isHost()){
+    if(!$('secs')){
+      hb.innerHTML=`<div class="row" style="margin-top:12px"><label class="fit mute" for="secs">Time to draw</label><select id="secs">${[[30,'30 seconds'],[60,'1 minute'],[90,'90 seconds'],[120,'2 minutes'],[0,'No limit']].map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select></div>
+        <button class="go" id="start" style="width:100%;margin-top:12px"></button>`;
+      $('secs').onchange=e=>api('settings',{secs:+e.target.value});
+      $('start').onclick=async()=>{const j=await api('start');if(j&&j.error)$('err').textContent=j.error};
+    }
+    if(document.activeElement!==$('secs'))$('secs').value=String(st.secs);
+    const n=st.players.filter(p=>p.connected).length,ok=n>=st.min;
+    $('start').disabled=!ok;$('start').textContent=ok?'Start game ▶':`Need ${st.min-n} more player${st.min-n>1?'s':''}`;
+  }else{
+    const h=st.players.find(p=>p.id===st.host);
+    hb.innerHTML=`<p class="mute center">Waiting for ${esc(h?h.name:'the host')} to start… (${st.secs?st.secs+'s per drawing':'no time limit'})</p>`;
+  }
+},
+play(){
+  if($('chips'))$('chips').innerHTML=chips();
+  if($('skipbox')){
+    const sb=$('skipbox');
+    if(isHost()&&!$('skip')){sb.innerHTML='<button class="alt" id="skip" style="margin-top:12px">Skip stragglers ⏭</button>';$('skip').onclick=()=>api('skip')}
+    if(!isHost()&&$('skip'))sb.innerHTML='';
+  }
+  tick();
+},
+reveal(){
+  const r=st.rev;
+  $('rtitle').textContent=r.owner+"'s chain";
+  $('rcount').textContent=`${r.c+1} / ${r.N}`;
+  const box=$('chain');let added=false;
+  r.chain.forEach((e,i)=>{
+    if(box.children[i])return;added=true;
+    const d=document.createElement('div');d.className='card entry';
+    const verb=e.type==='text'?(i===0?'wrote':'described'):'drew';
+    d.innerHTML=`<div class="who">${esc(e.by)} ${verb}:</div>`+(e.type==='text'?`<div class="txt">${esc(e.text)}</div>`:(e.img?`<img src="${esc(e.img)}" alt="drawing">`:'<div class="none">(no drawing)</div>'));
+    box.appendChild(d);
+  });
+  const ctrl=$('ctrl');
+  let html='';
+  if(isHost()){
+    html=!r.chainDone?'<button class="go" id="nx">Reveal next ▶</button>':!r.final?'<button class="go" id="nx">Next chain ▶</button>':'<button class="go" id="again">Play again 🔁</button>';
+  }else html='<p class="mute">'+(r.final&&r.chainDone?'That\'s all! Waiting for the host…':'The host is revealing…')+'</p>';
+  if(ctrl.dataset.h!==html){ctrl.dataset.h=html;ctrl.innerHTML=html;
+    if($('nx'))$('nx').onclick=()=>api('next');
+    if($('again'))$('again').onclick=()=>api('again');}
+  if(added)setTimeout(()=>window.scrollTo({top:document.body.scrollHeight,behavior:'smooth'}),60);
+}};
+
+// ---------- timer ----------
+let autoSent=-1;
+function tick(){
+  if(!st||st.phase!=='play')return;
+  const tm=$('tm'),tb=$('tb');if(!tm||!tb)return;
+  if(st.left==null){tm.textContent='no time limit';tb.style.width='100%';if($('wbar'))$('wbar').style.display='none';return}
+  const left=Math.max(0,st.left-(Date.now()-recvAt));
+  tm.textContent=Math.ceil(left/1000)+'s';
+  tb.style.width=(left/st.dur*100)+'%';tb.className=left<10000?'low':'';
+  if(left<=0&&!st.submitted&&!submittedLocal&&window._collect&&autoSent!==st.game*100+st.round){
+    autoSent=st.game*100+st.round;window._auto=true;send(window._collect());
+  }
+}
+setInterval(tick,250);
+
+// ---------- boot ----------
+if(sess)connect();else showHome();
+</script>
+</body>
+</html>
